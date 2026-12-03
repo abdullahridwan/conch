@@ -1,0 +1,8 @@
+localai bundles these third-party components:
+
+1. llama.cpp (llama-server), MIT License. Copyright (c) the ggml authors. Full text: llama.cpp-MIT.txt
+   Pinned: tag v1.1.0, commit 171527522610996f5f0acf12334e185156ca8f44.
+
+2. Qwen3.5 model weights, downloaded on first run (not shipped in this app).
+   Licence: Apache License 2.0. Source: https://huggingface.co/Qwen/Qwen3.5-4B
+   Quantised builds: https://huggingface.co/unsloth (Apache 2.0).

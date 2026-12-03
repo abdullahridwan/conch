@@ -1,0 +1,10 @@
+node_modules/
+dist/
+engine/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+.env
+.env.*
+*.gguf
+.DS_Store
