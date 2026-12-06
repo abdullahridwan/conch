@@ -123,7 +123,7 @@ platform :mac do
     notes_file = File.join(Dir.tmpdir, "release-notes.md")
     File.write(notes_file, changelog.to_s.empty? ? "Release v#{version}" : changelog)
     args = ["release", "create", "v#{version}", lane_context[:LOCALAI_DMG].shellescape,
-            "--repo", REPO, "--title", "localai v#{version}", "--notes-file", notes_file.shellescape]
+            "--repo", REPO, "--title", "localai v#{version}".shellescape, "--notes-file", notes_file.shellescape]
     args << "--draft" if options[:draft] == true
     sh("GH_TOKEN=#{ENV['GITHUB_TOKEN'].to_s.shellescape} gh #{args.join(' ')}")
   end
