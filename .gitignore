@@ -8,3 +8,6 @@ src-tauri/binaries/
 .env.*
 *.gguf
 .DS_Store
+.fastlane/
+fastlane/report.xml
+fastlane/README.md
