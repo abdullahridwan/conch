@@ -15,7 +15,12 @@ pub fn need(m: &ModelSpec, total_memory: u64) -> u64 {
 
 /// Which model to keep: it and its margin may use at most half the computer.
 pub fn eligible_install(m: &ModelSpec, r: &Readings) -> bool {
-    need(m, r.total_memory) + MARGIN <= r.total_memory / 2 && r.disk_free >= m.bytes.saturating_add(2 * GIB)
+    comfortable(m, r) && r.disk_free >= m.bytes.saturating_add(2 * GIB)
+}
+
+/// Runs comfortably on this computer, whatever the disk holds.
+pub fn comfortable(m: &ModelSpec, r: &Readings) -> bool {
+    r.total_memory > 0 && need(m, r.total_memory) + MARGIN <= r.total_memory / 2
 }
 
 /// Whether it can load right now without squeezing other apps.

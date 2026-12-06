@@ -10,23 +10,21 @@ const TEXT = {
   busy: "Your computer is busy. This will continue by itself.",
   failed: "Something went wrong. Try again.",
   tooLong: "That message is too long. Try a shorter one.",
-  deleteChat: "Delete this chat? This can't be undone.",
-  deleteAll: "Delete all chats? This can't be undone.",
+  deleteTitle: "Delete this chat?",
+  deleteNote: "This can't be undone.",
+  del: "Delete",
+  cancel: "Cancel",
   heading: "What’s on your mind?",
   placeholder: "Ask anything",
-  thinking: "Thinking it through",
-  stillWorking: "Still working on this",
-  answerNow: "Answer now",
   stop: "Stop",
   newChat: "New chat",
-  settings: "Settings",
-  deleteAllButton: "Delete all chats",
   queued: "Almost ready.",
   queuedSub: "We’ll answer this as soon as it’s ready.",
 } as const;
 
 const live = new Map<string, string>();
-const thinkingGens = new Set<string>();
+/** The empty screen draws its mark when the app opens and on each new chat, not on every redraw. */
+let drawMark = true;
 
 
 const state = {
@@ -37,12 +35,10 @@ const state = {
   gen: null as string | null,
   genChat: null as string | null,
   installed: false,
-  startedAt: 0,
   progress: 0,
   setupNote: "",
   alert: "",
   queued: localStorage.getItem("pending_question") ?? "",
-  settingsOpen: false,
   peek: false,
   sidebar: localStorage.getItem("sidebar") !== "hidden",
 };
@@ -110,7 +106,7 @@ function buildSetup(): void {
   });
   const sub = el("p", "setup-sub");
   sub.id = "setup-sub";
-  wrap.append(svgNode(markSvg(120)), title, note, bar, form, sub);
+  wrap.append(svgNode(markSvg(64, "", true)), title, note, bar, form, sub);
   app.replaceChildren(wrap);
 }
 
@@ -182,7 +178,8 @@ function syncSidebar(): void {
   shell.classList.toggle("peek", state.peek);
   const open = state.sidebar || state.peek;
   document.querySelector(".sidebar")?.toggleAttribute("inert", !open);
-  void api.windowButtons(open);
+  // Window buttons belong to the docked sidebar only; the floating one stays clean.
+  void api.windowButtons(state.sidebar);
 }
 
 function toggleSidebar(): void {
@@ -215,6 +212,7 @@ function renderSidebar(): HTMLElement {
     TEXT.newChat,
   );
   newBtn.addEventListener("click", () => {
+    drawMark = state.chatId !== null || state.messages.length > 0;
     state.chatId = null;
     state.messages = [];
     state.alert = "";
@@ -227,53 +225,101 @@ function renderSidebar(): HTMLElement {
     const open = el("button", "chat-open", chat.title);
     open.setAttribute("aria-current", chat.id === state.chatId ? "true" : "false");
     open.addEventListener("click", () => openChat(chat.id));
-    const del = el("button", "chat-delete");
-    del.setAttribute("aria-label", `Delete ${chat.title}`);
-    del.textContent = "×";
-    del.addEventListener("click", async () => {
-      if (!confirm(TEXT.deleteChat)) return;
+    const more = el("button", "chat-more", "⋯");
+    more.setAttribute("aria-label", `Options for ${chat.title}`);
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", () => {
+      const r = more.getBoundingClientRect();
+      openMenu(chat, r.left, r.bottom + 4, more);
+    });
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openMenu(chat, e.clientX, e.clientY, more);
+    });
+    row.append(open, more);
+    list.append(row);
+  }
+  side.append(drag, newBtn, list);
+  return side;
+}
+
+// ---------- deleting a chat ----------
+
+function openMenu(chat: Chat, x: number, y: number, from: HTMLElement): void {
+  document.querySelector<HTMLElement>(".menu")?.remove();
+  const menu = el("div", "menu");
+  menu.setAttribute("role", "menu");
+  const item = el("button", "menu-item", `${TEXT.del}…`);
+  item.setAttribute("role", "menuitem");
+  menu.append(item);
+  const close = () => {
+    menu.remove();
+    window.removeEventListener("mousedown", outside, true);
+    window.removeEventListener("keydown", key, true);
+    window.removeEventListener("blur", close);
+  };
+  const outside = (e: MouseEvent) => {
+    if (!menu.contains(e.target as Node)) close();
+  };
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+      from.focus();
+    } else if (e.key === "Tab") close();
+  };
+  item.addEventListener("click", () => {
+    close();
+    confirmDelete(chat);
+  });
+  window.addEventListener("mousedown", outside, true);
+  window.addEventListener("keydown", key, true);
+  window.addEventListener("blur", close);
+  document.body.append(menu);
+  menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+  item.focus();
+}
+
+function confirmDelete(chat: Chat): void {
+  const dialog = el("dialog", "confirm");
+  dialog.setAttribute("aria-labelledby", "confirm-title");
+  const title = el("h2", "", TEXT.deleteTitle);
+  title.id = "confirm-title";
+  const cancel = el("button", "confirm-button", TEXT.cancel);
+  const del = el("button", "confirm-button delete", TEXT.del);
+  const buttons = el("div", "confirm-buttons");
+  buttons.append(cancel, del);
+  dialog.append(title, el("p", "confirm-name", chat.title), el("p", "", TEXT.deleteNote), buttons);
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("mousedown", (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  del.addEventListener("click", async () => {
+    del.disabled = true;
+    try {
+      if (state.gen && state.genChat === chat.id) {
+        await api.stop(state.gen);
+        state.gen = null;
+      }
       await api.deleteChat(chat.id);
       if (state.chatId === chat.id) {
         state.chatId = null;
         state.messages = [];
       }
+      state.alert = "";
+      dialog.close();
       await refreshChats();
-    });
-    row.append(open, del);
-    list.append(row);
-  }
-  const foot = el("div", "sidebar-foot");
-  const settings = el("button", "settings-toggle");
-  settings.setAttribute("aria-label", TEXT.settings);
-  settings.append(svgNode('<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.8"/><circle cx="6" cy="11" r="1.8"/></svg>'), TEXT.settings);
-  settings.setAttribute("aria-expanded", String(state.settingsOpen));
-  settings.addEventListener("click", () => {
-    state.settingsOpen = !state.settingsOpen;
-    renderMain();
+    } catch {
+      dialog.close();
+      state.alert = TEXT.failed;
+      updateNote();
+    }
   });
-  foot.append(settings);
-  if (state.settingsOpen) {
-    const panel = el("div", "settings");
-    const wipe = el("button", "danger", TEXT.deleteAllButton);
-    wipe.addEventListener("click", async () => {
-      if (!confirm(TEXT.deleteAll)) return;
-      await api.deleteAll();
-      state.chatId = null;
-      state.messages = [];
-      state.settingsOpen = false;
-      await refreshChats();
-    });
-    const using = el("div", "using", "Model");
-    const name = el("strong", "", "Not loaded");
-    using.append(name);
-    void api.status().then((s) => {
-      if (s.model) name.textContent = s.model;
-    });
-    panel.append(using, wipe);
-    foot.append(panel);
-  }
-  side.append(drag, newBtn, list, foot);
-  return side;
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
 }
 
 function renderPanel(): HTMLElement {
@@ -282,8 +328,9 @@ function renderPanel(): HTMLElement {
   stream.id = "stream";
   if (state.messages.length === 0 && !liveHere()) {
     const hero = el("div", "hero");
-    hero.append(svgNode(markSvg(72, "hero-mark")), el("h1", "hero-title", TEXT.heading));
+    hero.append(svgNode(markSvg(48, "hero-mark", drawMark)), el("h1", "hero-title", TEXT.heading));
     stream.append(hero);
+    drawMark = false;
   } else {
     for (const m of state.messages) if (m.status !== "streaming") stream.append(renderMessage(m));
     if (liveHere()) stream.append(renderLive());
@@ -300,36 +347,9 @@ function renderMessage(m: Message): HTMLElement {
   const wrap = el("div", m.role === "user" ? "row user" : "row assistant");
   const body = el("div", m.role === "user" ? "bubble user-bubble" : "answer");
   if (m.role === "user") body.textContent = m.content;
-  else renderMarkdown(body, m.content || (m.status === "failed" ? TEXT.failed : ""));
+  else renderMarkdown(body, m.content.slice(m.content.lastIndexOf("</think>") + 1 && m.content.lastIndexOf("</think>") + 8).trim() || (m.status === "failed" ? TEXT.failed : ""));
   wrap.append(body);
-  if (m.role === "assistant" && m.thinking_ms !== null) {
-    wrap.append(renderThoughtLine(m));
-  }
   return wrap;
-}
-
-function renderThoughtLine(m: Message): HTMLElement {
-  const box = el("div", "thought");
-  const seconds = Math.max(1, Math.round((m.thinking_ms ?? 0) / 1000));
-  const toggle = el("button", "thought-toggle", `Thought for ${seconds} seconds`);
-  toggle.setAttribute("aria-expanded", "false");
-  const text = el("pre", "thought-text");
-  text.hidden = true;
-  toggle.addEventListener("click", async () => {
-    const open = toggle.getAttribute("aria-expanded") === "true";
-    if (open) {
-      toggle.setAttribute("aria-expanded", "false");
-      text.hidden = true;
-      return;
-    }
-    if (!text.textContent) {
-      text.textContent = (await api.thinking(m.id)) ?? "";
-    }
-    toggle.setAttribute("aria-expanded", "true");
-    text.hidden = false;
-  });
-  box.append(toggle, text);
-  return box;
 }
 
 function renderLive(): HTMLElement {
@@ -337,23 +357,16 @@ function renderLive(): HTMLElement {
   wrap.id = "live";
   const body = el("div", "answer");
   body.id = "live-text";
+  if (live.get(state.gen ?? "")) wrap.classList.add("writing");
   renderMarkdown(body, live.get(state.gen ?? "") ?? "");
   wrap.append(body);
   const status = el("div", "live-status");
   status.id = "live-status";
-  const mark = svgNode(markSvg(44, "sway"));
-  status.append(mark);
-  const line = el("span", "live-line");
-  line.id = "live-line";
-  status.append(line);
-  const now = el("button", "answer-now");
-  now.id = "answer-now";
-  now.textContent = TEXT.answerNow;
-  now.hidden = true;
-  now.addEventListener("click", () => {
-    if (state.gen) api.answerNow(state.gen);
-  });
-  status.append(now);
+  const dots = el("span", "dots");
+  dots.setAttribute("role", "img");
+  dots.setAttribute("aria-label", "Writing a reply");
+  dots.append(el("i"), el("i"), el("i"));
+  status.append(dots);
   wrap.append(status);
   return wrap;
 }
@@ -412,10 +425,8 @@ async function ask(text: string): Promise<void> {
     state.chatId = sent.chat_id;
     state.genChat = sent.chat_id;
     state.gen = sent.generation_id;
-    state.startedAt = Date.now();
     [state.messages, state.chats] = await Promise.all([api.messages(sent.chat_id), api.listChats()]);
     renderMain();
-    startTicker();
   } catch (err) {
     state.alert = typeof err === "string" ? err : TEXT.failed;
     renderMain();
@@ -444,36 +455,6 @@ function composerFocus(): void {
   (document.getElementById("ask") as HTMLTextAreaElement | null)?.focus();
 }
 
-let ticker: number | undefined;
-
-function startTicker(): void {
-  window.clearInterval(ticker);
-  ticker = window.setInterval(() => {
-    if (!state.gen) {
-      window.clearInterval(ticker);
-      return;
-    }
-    const elapsed = Date.now() - state.startedAt;
-    const line = document.getElementById("live-line");
-    const now = document.getElementById("answer-now") as HTMLButtonElement | null;
-    if (!line) return;
-    const answering = (document.getElementById("live-text")?.textContent ?? "") !== "";
-    if (answering) {
-      document.getElementById("live-status")?.classList.add("done");
-      return;
-    }
-    const thinking = thinkingGens.has(state.gen);
-    if (thinking && elapsed >= 10_000) {
-      line.textContent = TEXT.stillWorking;
-      if (now) now.hidden = false;
-    } else if (thinking && elapsed >= 2_000) {
-      line.textContent = TEXT.thinking;
-    } else {
-      line.textContent = "";
-    }
-  }, 200);
-}
-
 // ---------- events ----------
 
 async function boot(): Promise<void> {
@@ -488,13 +469,12 @@ async function boot(): Promise<void> {
       state.setupNote = msg;
       if (!state.installed) renderSetup();
     }),
-    on("thinking_started", (gen) => void thinkingGens.add(gen)),
-    on("answer_delta", ([gen, text]) => {
-      live.set(gen, (live.get(gen) ?? "") + text);
+    on("answer_text", ([gen, text]) => {
+      live.set(gen, text);
       if (gen !== state.gen || !liveHere()) return;
       const body = document.getElementById("live-text");
       if (body) renderMarkdown(body, live.get(gen) ?? "");
-      document.getElementById("live-status")?.classList.add("done");
+      document.getElementById("live")?.classList.add("writing");
       scrollToEnd();
     }),
     on("message_finished", ([gen]) => void finished(gen, "")),
@@ -528,7 +508,6 @@ async function applyStatus(status: Status): Promise<void> {
 
 async function finished(gen: string, alert: string): Promise<void> {
   live.delete(gen);
-  thinkingGens.delete(gen);
   if (gen !== state.gen) return;
   state.gen = null;
   state.alert = alert;

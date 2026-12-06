@@ -1,5 +1,7 @@
 //! Local chat storage (LOCAL-AI-APP.md Step 9). Chats never leave the computer.
-use rusqlite::{params, Connection, OptionalExtension};
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+use rusqlite::{params, Connection};
 use std::path::Path;
 
 const SCHEMA: &str = "
@@ -128,10 +130,14 @@ impl Store {
             .messages(chat_id)?
             .into_iter()
             .filter(|m| matches!(m.status.as_str(), "complete" | "stopped") && !m.content.is_empty())
-            .map(|m| (m.role, m.content))
+            .map(|m| {
+                let text = crate::gen::visible(&m.content).to_string();
+                (m.role, text)
+            })
             .collect())
     }
 
+    #[cfg(test)]
     pub fn thinking(&self, message_id: &str) -> rusqlite::Result<Option<String>> {
         self.conn
             .query_row("SELECT thinking FROM messages WHERE id = ?1", params![message_id], |r| r.get::<_, Option<String>>(0))
@@ -144,10 +150,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete_all(&self) -> rusqlite::Result<()> {
-        self.conn.execute("DELETE FROM chats", [])?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]

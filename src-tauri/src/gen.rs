@@ -12,8 +12,21 @@ pub struct Conn {
     pub key: String,
 }
 
+/// The part of a reply people may see: never thinking.
+pub fn visible(text: &str) -> &str {
+    if let Some(at) = text.rfind("</think>") {
+        return text[at + "</think>".len()..].trim_start();
+    }
+    let start = text.trim_start();
+    if start.starts_with("<think>") || (!start.is_empty() && "<think>".starts_with(start)) {
+        return "";
+    }
+    text
+}
+
 pub enum Event<'a> {
     ThinkingStarted,
+    /// The whole answer so far.
     Answer(&'a str),
 }
 
@@ -34,7 +47,6 @@ pub struct Outcome {
 
 pub struct Limits {
     pub think_cap: Duration,
-    pub answer_after_end: Duration,
     pub first_piece: Duration,
     pub silence: Duration,
 }
@@ -43,7 +55,6 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             think_cap: Duration::from_secs(20),
-            answer_after_end: Duration::from_secs(3),
             first_piece: Duration::from_secs(60),
             silence: Duration::from_secs(60),
         }
@@ -66,8 +77,10 @@ pub async fn run(
     loop {
         let again = once(client, conn, messages, think, limits, stop, answer_now, on_event, &mut out).await;
         if !again {
+            out.answer = visible(&out.answer).to_string();
             return out;
         }
+        out.answer.clear();
         think = false; // thinking did not end in time: ask for a direct answer
     }
 }
@@ -86,7 +99,7 @@ async fn once(
     out: &mut Outcome,
 ) -> bool {
     let base = format!("http://127.0.0.1:{}", conn.port);
-    let body = request_body(messages, think, if think { 2048 } else { 1024 });
+    let body = request_body(messages, think, if think { 3072 } else { 1536 });
     let send = client.post(format!("{base}/v1/chat/completions")).bearer_auth(&conn.key).json(&body).send();
     let resp = tokio::select! {
         _ = stop.cancelled() => { out.end = End::Stopped; return false; }
@@ -98,9 +111,7 @@ async fn once(
     }
     let mut stream = resp.bytes_stream();
     let mut buf: Vec<u8> = Vec::new();
-    let mut id: Option<String> = None;
     let mut think_from: Option<Instant> = None;
-    let mut end_sent: Option<Instant> = None;
     let mut last_piece = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     loop {
@@ -113,21 +124,11 @@ async fn once(
                 if !think || !out.answer.is_empty() {
                     continue;
                 }
-                if let Some(at) = end_sent {
-                    if at.elapsed() >= limits.answer_after_end {
-                        return true;
-                    }
-                } else if let Some(cid) = &id {
-                    let capped = think_from.is_some_and(|t| t.elapsed() >= limits.think_cap);
-                    if capped || answer_now.load(Ordering::SeqCst) {
-                        end_sent = Some(Instant::now());
-                        let req = client
-                            .post(format!("{base}/v1/chat/completions/control"))
-                            .bearer_auth(&conn.key)
-                            .timeout(Duration::from_secs(2))
-                            .json(&serde_json::json!({"id": cid, "action": "reasoning_end"}));
-                        tokio::spawn(async move { req.send().await.ok(); });
-                    }
+                let capped = think_from.is_some_and(|t| t.elapsed() >= limits.think_cap);
+                if capped || answer_now.load(Ordering::SeqCst) {
+                    // Forcing the engine to stop mid-thought makes small models keep
+                    // thinking inside the answer. Asking again directly never leaks.
+                    return true;
                 }
             }
             chunk = stream.next() => {
@@ -142,9 +143,6 @@ async fn once(
                 while let Some(pos) = buf.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = buf.drain(..=pos).collect();
                     let Some(d) = parse_line(String::from_utf8_lossy(&line).trim_end()) else { continue };
-                    if id.is_none() {
-                        id = d.id.clone();
-                    }
                     if !d.thinking.is_empty() {
                         if think_from.is_none() {
                             think_from = Some(Instant::now());
@@ -157,7 +155,7 @@ async fn once(
                             out.thinking_ms = Some(t.elapsed().as_millis() as i64);
                         }
                         out.answer.push_str(&d.answer);
-                        on_event(Event::Answer(&d.answer));
+                        on_event(Event::Answer(visible(&out.answer)));
                     }
                     out.speed = d.speed.or(out.speed);
                     if d.done {
@@ -187,6 +185,14 @@ mod tests {
             self.0.kill().ok();
             self.0.wait().ok();
         }
+    }
+
+    #[test]
+    fn thinking_is_never_visible() {
+        assert_eq!(visible("draft work\nAnswer: 7\n</think>\n\nThe answer is 7."), "The answer is 7.");
+        assert_eq!(visible("<think>hmm"), "");
+        assert_eq!(visible("<th"), "");
+        assert_eq!(visible("Plain answer"), "Plain answer");
     }
 
     #[tokio::test]
@@ -228,7 +234,7 @@ mod tests {
         let o = run(&client, &conn, &ask("Solve 3x + 7 = 22"), true, &Limits { think_cap: Duration::from_secs(2), ..Limits::default() }, &CancellationToken::new(), &off, &mut |_| {}).await;
         println!("capped: {:?} thought {:?}", t.elapsed(), o.thinking_ms);
         assert_eq!(o.end, End::Complete);
-        assert!(!o.thinking.is_empty() && !o.answer.contains("<think>"));
+        assert!(!o.answer.contains("think>"));
 
         let now = AtomicBool::new(true);
         let o = run(&client, &conn, &ask("Prove there are infinitely many primes"), true, &lim, &CancellationToken::new(), &now, &mut |_| {}).await;

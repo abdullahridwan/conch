@@ -4,7 +4,7 @@ use crate::engine::{build_args, context_for, free_port, is_healthy, pid_file};
 use crate::gen::{self, Conn, End, Event, Limits};
 use crate::guard::{Guard, Level};
 use crate::models::{ModelSpec, MODELS};
-use crate::policy::{choose_install, choose_load, eligible_install};
+use crate::policy::{choose_install, choose_load, eligible_install, need};
 use crate::store::{title_from, Message, Store};
 use crate::thinking::should_think;
 use crate::{chat, errors, hardware, trim};
@@ -224,11 +224,21 @@ pub async fn supervise(app: AppHandle) {
     let mut fails = 0u32;
     let mut tried_smaller = false;
     let mut had_engine = false;
+    let mut switch_after = Instant::now() + Duration::from_secs(60);
     loop {
         let r = hardware::read_memory();
         let level =
             guard.observe(r.available_memory, r.total_memory, r.os_critical, clock.elapsed().as_millis() as u64);
         *st.level.lock().unwrap() = level;
+        // Between messages, move up to a better model once there is room for it. Never down.
+        let better = |now: ModelSpec| -> bool {
+            let room = hardware::Readings { available_memory: r.available_memory + need(&now, r.total_memory), ..r };
+            let above: Vec<ModelSpec> = downloaded(&st.data_dir)
+                .into_iter()
+                .filter(|m| index_of(m.id) >= cap && index_of(m.id) < index_of(now.id))
+                .collect();
+            choose_load(&above, &room).is_some()
+        };
         let engine = st
             .engine
             .lock()
@@ -268,6 +278,18 @@ pub async fn supervise(app: AppHandle) {
             {
                 st.slow.store(0, Ordering::SeqCst);
                 cap = cap.max(step_down(index_of(model.id)));
+                stop_engine(&st);
+                had_engine = false;
+            }
+            Some((_, model, true, _))
+                if Instant::now() >= switch_after
+                    && level != Level::Critical
+                    && st.generation.lock().unwrap().is_none()
+                    && better(model) =>
+            {
+                // Give the old one a moment to let go, and never flip back and forth.
+                switch_after = Instant::now() + Duration::from_secs(60);
+                retry_at = Instant::now() + Duration::from_secs(2);
                 stop_engine(&st);
                 had_engine = false;
             }
@@ -422,30 +444,22 @@ async fn answer(
             .map(|t| (t.role.to_string(), t.content))
             .collect();
         let think = should_think(&text, *st.level.lock().unwrap());
-        let clock = Instant::now();
-        let mut batch = chat::Batch::default();
-        let mut partial = String::new();
+        let mut sent = Instant::now() - Duration::from_secs(1);
         let mut saved = Instant::now();
         let (a, s, g, m) = (app.clone(), st.clone(), gen_id.clone(), message_id.clone());
-        let mut on_event = |e: Event| match e {
-            Event::ThinkingStarted => {
-                a.emit("thinking_started", &g).ok();
-            }
-            Event::Answer(piece) => {
-                partial.push_str(piece);
-                if let Some(t) = batch.push(piece, clock.elapsed().as_millis() as u64 + 34) {
-                    a.emit("answer_delta", (&g, t)).ok();
+        let mut on_event = |e: Event| {
+            if let Event::Answer(text) = e {
+                if sent.elapsed() >= Duration::from_millis(33) {
+                    sent = Instant::now();
+                    a.emit("answer_text", (&g, text)).ok();
                 }
                 if saved.elapsed() >= Duration::from_secs(1) {
                     saved = Instant::now();
-                    s.store.lock().unwrap().finish_message(&m, &partial, "streaming", None, None).ok();
+                    s.store.lock().unwrap().finish_message(&m, text, "streaming", None, None).ok();
                 }
             }
         };
         out = gen::run(&st.client, &conn, &kept, think, &Limits::default(), &stop, &now, &mut on_event).await;
-        if let Some(rest) = batch.flush() {
-            app.emit("answer_delta", (&gen_id, rest)).ok();
-        }
     }
     // Slower than reading speed twice in a row: use a smaller model next time.
     if let Some(speed) = out.speed {
@@ -460,8 +474,8 @@ async fn answer(
         End::Failed if !out.answer.trim().is_empty() => "stopped",
         End::Failed => "failed",
     };
-    let thinking = (!out.thinking.is_empty() && out.thinking_ms.is_some()).then_some(out.thinking.as_str());
-    st.store.lock().unwrap().finish_message(&message_id, &out.answer, status, thinking, out.thinking_ms).ok();
+    // Thinking is never stored.
+    st.store.lock().unwrap().finish_message(&message_id, &out.answer, status, None, None).ok();
     {
         let mut g = st.generation.lock().unwrap();
         if g.as_ref().is_some_and(|g| g.id == gen_id) {

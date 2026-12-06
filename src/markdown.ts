@@ -1,10 +1,55 @@
+import katex from "katex";
+import "katex/dist/katex.min.css";
+
 // Formats replies by building elements. Text is never parsed as HTML.
 const INLINE = /(`[^`\n]+`)|\*\*(?=\S)([\s\S]*?\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\w*])/g;
+
+// Math is lifted out first, so its symbols never read as formatting.
+type Math = { tex: string; block: boolean };
+let found: Math[] = [];
+const MARK = /\uE000(\d+)\uE001/g;
+const SOURCES =
+  /(```[\s\S]*?(?:```|$)|`[^`\n]+`)|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?=[^\s$])((?:\\.|[^$\n\\])*?[^\s$\\]|[^\s$])\$(?!\d)/g;
+
+function liftMath(source: string): string {
+  found = [];
+  return source.replace(SOURCES, (all, code, d1, d2, i1, i2) => {
+    if (code !== undefined) return all;
+    const block = d1 ?? d2;
+    const tex = (block ?? i1 ?? i2 ?? "").trim();
+    if (!tex) return all;
+    found.push({ tex, block: block !== undefined });
+    const mark = `\uE000${found.length - 1}\uE001`;
+    return block !== undefined ? `\n${mark}\n` : mark;
+  });
+}
+
+function math(m: Math): HTMLElement {
+  const node = document.createElement(m.block ? "div" : "span");
+  node.className = m.block ? "math-block" : "math";
+  try {
+    katex.render(m.tex, node, { displayMode: m.block, throwOnError: false, trust: false, maxExpand: 200, errorColor: "inherit" });
+  } catch {
+    node.textContent = m.tex;
+  }
+  return node;
+}
+
+function plain(parent: Node & ParentNode, text: string): void {
+  let last = 0;
+  for (const hit of text.matchAll(MARK)) {
+    parent.append(text.slice(last, hit.index));
+    const m = found[Number(hit[1])];
+    if (m) parent.append(math(m));
+    last = hit.index + hit[0].length;
+  }
+  parent.append(text.slice(last));
+}
 
 function inline(parent: HTMLElement, text: string): void {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    parent.append(text.slice(last, m.index));
+    plain(parent, text.slice(last, m.index));
     if (m[1]) {
       const code = document.createElement("code");
       code.textContent = m[1].slice(1, -1);
@@ -16,12 +61,12 @@ function inline(parent: HTMLElement, text: string): void {
     }
     last = m.index + m[0].length;
   }
-  parent.append(text.slice(last));
+  plain(parent, text.slice(last));
 }
 
 export function renderMarkdown(target: HTMLElement, source: string): void {
   const out = document.createDocumentFragment();
-  const lines = source.split("\n");
+  const lines = liftMath(source).split("\n");
   let para: string[] = [];
   let lists: { indent: number; list: HTMLElement; item: HTMLElement }[] = [];
   const flush = () => {
@@ -68,6 +113,12 @@ export function renderMarkdown(target: HTMLElement, source: string): void {
       top.item = li;
       top.list.append(li);
       inline(li, item[4]);
+      continue;
+    }
+    const only = /^\s*\uE000(\d+)\uE001\s*$/.exec(line);
+    if (only && found[Number(only[1])]?.block) {
+      flush();
+      (lists.length ? lists[lists.length - 1].item : out).append(math(found[Number(only[1])]));
       continue;
     }
     if (!line.trim()) {

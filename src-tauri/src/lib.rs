@@ -14,7 +14,6 @@ mod thinking;
 mod trim;
 
 use app::AppState;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent, State};
@@ -25,14 +24,11 @@ type Shared<'a> = State<'a, Arc<AppState>>;
 pub struct Status {
     status: String,
     installed: bool,
-    /// Shown only in Settings.
-    model: Option<String>,
 }
 
 #[tauri::command]
 fn get_status(st: Shared) -> Status {
-    let model = st.engine.lock().unwrap().as_ref().map(|e| e.model.file.trim_end_matches("-Q4_K_M.gguf").replace('-', " "));
-    Status { model, status: st.status.lock().unwrap().clone(), installed: !app::downloaded(&st.data_dir).is_empty() }
+    Status { status: st.status.lock().unwrap().clone(), installed: !app::downloaded(&st.data_dir).is_empty() }
 }
 
 #[tauri::command]
@@ -43,11 +39,6 @@ fn list_chats(st: Shared) -> Result<Vec<store::Chat>, String> {
 #[tauri::command]
 fn get_messages(chat_id: String, st: Shared) -> Result<Vec<store::Message>, String> {
     st.store.lock().unwrap().messages(&chat_id).map_err(|_| errors::FAILED.into())
-}
-
-#[tauri::command]
-fn get_thinking(message_id: String, st: Shared) -> Result<Option<String>, String> {
-    st.store.lock().unwrap().thinking(&message_id).map_err(|_| errors::FAILED.into())
 }
 
 #[derive(serde::Serialize)]
@@ -78,11 +69,6 @@ fn delete_chat(chat_id: String, st: Shared) -> Result<(), String> {
     st.store.lock().unwrap().delete_chat(&chat_id).map_err(|_| errors::FAILED.into())
 }
 
-#[tauri::command]
-fn delete_all_chats(st: Shared) -> Result<(), String> {
-    st.store.lock().unwrap().delete_all().map_err(|_| errors::FAILED.into())
-}
-
 /// Shows or hides the Mac window buttons together with the sidebar.
 #[tauri::command]
 fn set_window_buttons(visible: bool, window: tauri::WebviewWindow) {
@@ -107,36 +93,6 @@ fn set_window_buttons(visible: bool, window: tauri::WebviewWindow) {
     let _ = (visible, window);
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub struct Settings {
-    pub appearance: String,
-}
-
-fn settings_path(data: &std::path::Path) -> PathBuf {
-    data.join("settings.json")
-}
-
-fn read_settings(data: &std::path::Path) -> Settings {
-    std::fs::read_to_string(settings_path(data))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Settings { appearance: "system".into() })
-}
-
-#[tauri::command]
-fn get_settings(st: Shared) -> Settings {
-    read_settings(&st.data_dir)
-}
-
-#[tauri::command]
-fn set_settings(settings: Settings, st: Shared) -> Result<(), String> {
-    if !["system", "light", "dark"].contains(&settings.appearance.as_str()) {
-        return Err(errors::FAILED.into());
-    }
-    let json = serde_json::to_string(&settings).map_err(|_| errors::FAILED.to_string())?;
-    std::fs::write(settings_path(&st.data_dir), json).map_err(|_| errors::FAILED.into())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -145,6 +101,8 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
             let store = store::Store::open(&data_dir.join("chats.sqlite")).map_err(|e| e.to_string())?;
+            // Left by an earlier version that let people pick a model.
+            std::fs::remove_file(data_dir.join("model-choice")).ok();
             // Anything still streaming when the app last closed is marked stopped.
             store.mark_interrupted().ok();
             let state = Arc::new(AppState {
@@ -166,15 +124,11 @@ pub fn run() {
             get_status,
             list_chats,
             get_messages,
-            get_thinking,
             send_message,
             stop,
             answer_now,
             delete_chat,
-            delete_all_chats,
-            set_window_buttons,
-            get_settings,
-            set_settings
+            set_window_buttons
         ])
         .build(tauri::generate_context!())
         .expect("error while building localai");
