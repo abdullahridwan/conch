@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn sha256_of_known_bytes() {
-        let dir = std::env::temp_dir().join(format!("localai-sha-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("conch-sha-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("x");
         std::fs::write(&p, b"abc").unwrap();
@@ -186,11 +186,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// LOCALAI_DIR=... cargo test real_resume -- --ignored
+    /// CONCH_DIR=... cargo test real_resume -- --ignored
     #[tokio::test]
     #[ignore]
     async fn real_resume() {
-        let dir = PathBuf::from(std::env::var("LOCALAI_DIR").unwrap());
+        let dir = PathBuf::from(std::env::var("CONCH_DIR").unwrap());
         for spec in &crate::models::MODELS[1..] {
             let before = std::fs::metadata(part_path(&dir, spec)).map(|m| m.len()).unwrap_or(0);
             let first = std::sync::Mutex::new(None);

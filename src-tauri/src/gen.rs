@@ -173,7 +173,7 @@ async fn once(
 }
 
 /// Runs against the real engine:
-/// LOCALAI_ENGINE=... LOCALAI_MODEL=... cargo test real_engine -- --ignored --nocapture
+/// CONCH_ENGINE=... CONCH_MODEL=... cargo test real_engine -- --ignored --nocapture
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,10 +199,10 @@ mod tests {
     #[ignore]
     async fn real_engine() {
         let port = crate::engine::free_port().unwrap();
-        let model = std::env::var("LOCALAI_MODEL").unwrap();
+        let model = std::env::var("CONCH_MODEL").unwrap();
         let args = crate::engine::build_args(Path::new(&model), port, "k", 4096, 4);
         let _child = Child(
-            std::process::Command::new(std::env::var("LOCALAI_ENGINE").unwrap())
+            std::process::Command::new(std::env::var("CONCH_ENGINE").unwrap())
                 .args(args)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())

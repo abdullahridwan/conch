@@ -1,8 +1,12 @@
-# localai
+# Conch
 
-Private AI that lives on your computer. `localai` is a working name.
+Private AI that lives on your computer.
 
 A Tauri and Rust desktop app that bundles llama.cpp, picks a model that fits the computer, and keeps chats local. Built and tried on one Apple Silicon Mac so far.
+
+## Download
+
+Get the latest `.dmg` from [Releases](https://github.com/abdullahridwan/conch/releases/latest), open it and drag Conch into Applications. Needs a Mac with Apple Silicon (M1 or newer). The app is signed and notarized by Apple.
 
 ## Build
 

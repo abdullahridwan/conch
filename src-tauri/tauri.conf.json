@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "localai",
+  "productName": "Conch",
   "version": "0.1.1",
-  "identifier": "ai.localai.app",
+  "identifier": "io.github.abdullahridwan.conch",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "",
+        "title": "Conch",
         "width": 1280,
         "height": 800,
         "minWidth": 720,

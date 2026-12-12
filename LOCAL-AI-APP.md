@@ -1,6 +1,6 @@
 # Local AI for everyone: vision and build plan
 
-Last updated: 2026-12-02. No product name has been chosen. Code identifiers use `localai` until then; it must not ship as the public name.
+Last updated: 2026-12-11. The product name is Conch (bundle ID `io.github.abdullahridwan.conch`).
 
 ## How to use this file
 
@@ -642,7 +642,7 @@ Then give five non-technical people ten everyday tasks without help. Record task
 
 ## Step 13: Release
 
-1. Choose the final name and replace `localai` and the app identifier.
+1. Done: named Conch, identifier `io.github.abdullahridwan.conch`.
 2. Complete a trademark search for name and logo.
 3. Sign and notarize the Mac app. Sign the Windows app. These need the owner's accounts.
 4. Run Steps 2, 3, 7, and 12 again on Windows. Decide between CPU and Vulkan engine builds from test results.

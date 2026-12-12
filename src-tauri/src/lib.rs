@@ -131,7 +131,7 @@ pub fn run() {
             set_window_buttons
         ])
         .build(tauri::generate_context!())
-        .expect("error while building localai");
+        .expect("error while building Conch");
 
     app.run(|handle, event| match event {
         // On a Mac, closing the window hides it; Cmd+Q quits.

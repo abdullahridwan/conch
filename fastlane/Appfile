@@ -1,2 +1,2 @@
 # Tauri bundle identifier (src-tauri/tauri.conf.json)
-app_identifier("ai.localai.app")
+app_identifier("io.github.abdullahridwan.conch")

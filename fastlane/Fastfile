@@ -1,4 +1,4 @@
-# Release automation for the localai Tauri macOS app.
+# Release automation for the Conch Tauri macOS app.
 #
 #   bundle exec fastlane release version:0.2.0    # bump, build, sign, notarize, publish
 #   bundle exec fastlane build                    # build only (signed if secrets are set)
@@ -10,7 +10,7 @@
 default_platform(:mac)
 
 ROOT = File.expand_path("..", __dir__)
-REPO = "abdullahridwan/localai"
+REPO = "abdullahridwan/conch"
 TAURI_DIR = File.join(ROOT, "src-tauri")
 
 def sh_root(cmd)
@@ -41,10 +41,10 @@ platform :mac do
     File.write(conf, File.read(conf).sub(/("version":\s*")[^"]+(")/, "\\1#{version}\\2"))
 
     cargo = File.join(TAURI_DIR, "Cargo.toml")
-    File.write(cargo, File.read(cargo).sub(/^(\[package\]\nname = "localai"\n)version = "[^"]+"/, "\\1version = \"#{version}\""))
+    File.write(cargo, File.read(cargo).sub(/^(\[package\]\nname = "conch"\n)version = "[^"]+"/, "\\1version = \"#{version}\""))
 
     lock = File.join(TAURI_DIR, "Cargo.lock")
-    File.write(lock, File.read(lock).sub(/(name = "localai"\nversion = ")[^"]+/, "\\1#{version}"))
+    File.write(lock, File.read(lock).sub(/(name = "conch"\nversion = ")[^"]+/, "\\1#{version}"))
 
     UI.success("Version set to #{version}")
   end
@@ -56,9 +56,9 @@ platform :mac do
 
     keychain = nil
     if signing_configured?
-      keychain = "localai-ci.keychain"
+      keychain = "conch-ci.keychain"
       keychain_pw = SecureRandom.hex(16)
-      cert_path = File.join(Dir.tmpdir, "localai-cert.p12")
+      cert_path = File.join(Dir.tmpdir, "conch-cert.p12")
       File.binwrite(cert_path, Base64.decode64(ENV["APPLE_CERTIFICATE"]))
 
       create_keychain(
@@ -96,7 +96,7 @@ platform :mac do
     dmg = Dir.glob(File.join(TAURI_DIR, "target/**/release/bundle/dmg/*.dmg")).max_by { |f| File.mtime(f) }
     UI.user_error!("No DMG produced") unless dmg
     UI.success("Built #{dmg}")
-    lane_context[:LOCALAI_DMG] = dmg
+    lane_context[:CONCH_DMG] = dmg
   end
 
   desc "Bump version, commit, tag, build, and publish a GitHub release"
@@ -122,8 +122,8 @@ platform :mac do
 
     notes_file = File.join(Dir.tmpdir, "release-notes.md")
     File.write(notes_file, changelog.to_s.empty? ? "Release v#{version}" : changelog)
-    args = ["release", "create", "v#{version}", lane_context[:LOCALAI_DMG].shellescape,
-            "--repo", REPO, "--title", "localai v#{version}".shellescape, "--notes-file", notes_file.shellescape]
+    args = ["release", "create", "v#{version}", lane_context[:CONCH_DMG].shellescape,
+            "--repo", REPO, "--title", "Conch v#{version}".shellescape, "--notes-file", notes_file.shellescape]
     args << "--draft" if options[:draft] == true
     sh("GH_TOKEN=#{ENV['GITHUB_TOKEN'].to_s.shellescape} gh #{args.join(' ')}")
   end
